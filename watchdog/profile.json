@@ -1,0 +1,12 @@
+{
+  "allowed_topics": ["telemetry", "integrity", "activity", "auth", "status"],
+  "rate_window_seconds": 10,
+  "max_messages_per_window": 15,
+  "telemetry_ranges": {
+    "temperature": [10.0, 35.0],
+    "humidity": [20.0, 70.0]
+  },
+  "allowed_processes": ["^python3? (-u )?/app/app\\.py$"],
+  "allowed_remote_ports": [1883],
+  "allowed_listening_ports": []
+}

@@ -1,0 +1,8 @@
+{
+  "telemetry_interval": 5,
+  "report_interval": 10,
+  "sensor": {
+    "temperature_range": [18.0, 28.0],
+    "humidity_range": [30.0, 60.0]
+  }
+}

@@ -1,0 +1,130 @@
+# Self-healing IoT demo.
+#
+# One-time setup on the host (needs `pip install -r tools/requirements.txt`):
+#   python tools/gen_keys.py --devices iot-device-1
+#   python tools/make_baseline.py        # re-run after any firmware change
+#   docker compose up --build
+#
+# Trigger an attack:
+#   docker exec iot-device-1 python /opt/attack/simulate_attack.py tamper
+# Watch:  docker compose logs -f watchdog controller
+# Status: curl localhost:8081/status   curl localhost:8080/incidents
+#
+# To add a device: add it to gen_keys --devices, copy the iot-device-1 service
+# (container_name must equal DEVICE_ID), and extend DEVICE_IDS below.
+
+name: selfheal
+
+x-env: &common-env
+  DEVICE_IDS: iot-device-1
+  MQTT_HOST: mqtt-broker
+  MQTT_PORT: "1883"
+
+services:
+  mqtt-broker:
+    image: eclipse-mosquitto:2
+    container_name: mqtt-broker
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+    networks: [iot]
+    restart: unless-stopped
+
+  iot-device-1:
+    build:
+      context: .
+      dockerfile: iot_app/Dockerfile
+    image: selfheal/iot-device
+    container_name: iot-device-1  # the controller finds the device by this name
+    environment:
+      <<: *common-env
+      DEVICE_ID: iot-device-1
+    volumes:
+      # Only this device's key and the public baseline - never the whole keys/ dir.
+      - type: bind
+        source: ./keys/devices/iot-device-1.key
+        target: /keys/device.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./keys/baseline_signing.pub
+        target: /keys/baseline_signing.pub
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./baseline/manifest.json
+        target: /baseline/manifest.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./baseline/manifest.sig
+        target: /baseline/manifest.sig
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [iot]
+    depends_on: [mqtt-broker]
+    restart: unless-stopped
+
+  watchdog:
+    build:
+      context: .
+      dockerfile: watchdog/Dockerfile
+    image: selfheal/watchdog
+    container_name: watchdog
+    environment:
+      <<: *common-env
+      CONTROLLER_URL: http://controller:8080
+    volumes:
+      - type: bind
+        source: ./keys/alert.key
+        target: /keys/alert.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./keys/baseline_signing.pub
+        target: /keys/baseline_signing.pub
+        read_only: true
+        bind: {create_host_path: false}
+      - ./keys/devices:/keys/devices:ro
+      - ./baseline:/baseline:ro
+    networks: [iot, control]
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on: [mqtt-broker, controller]
+    restart: unless-stopped
+
+  controller:
+    build:
+      context: .
+      dockerfile: controller/Dockerfile
+    image: selfheal/controller
+    container_name: controller
+    environment:
+      DEVICE_IDS: iot-device-1
+      WATCHDOG_URL: http://watchdog:8081
+      IOT_NETWORK: selfheal_iot
+      QUARANTINE_NETWORK: selfheal_quarantine  # created by the controller (internal-only)
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - type: bind
+        source: ./keys/alert.key
+        target: /keys/alert.key
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./keys/baseline_signing.pub
+        target: /keys/baseline_signing.pub
+        read_only: true
+        bind: {create_host_path: false}
+      - ./keys/devices:/keys/devices:ro
+      - ./baseline:/baseline:ro
+      - ./logs:/logs
+    networks: [control]  # not on the IoT network: devices can't reach it
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+networks:
+  iot:
+    name: selfheal_iot  # fixed names: the controller moves containers between them
+  control:
+    name: selfheal_control

@@ -1,0 +1,6 @@
+# Never bake key material or runtime logs into images.
+keys/
+logs/
+**/__pycache__
+**/*.pyc
+*.md
